@@ -104,29 +104,32 @@ def is_trackable_target(rel: str, options: TrackingOptions) -> bool:
     return is_trackable_path(rel, options)
 
 
-def _regular_file_size(path: Path) -> int | None:
-    """Size of a regular, non-symlink file; None for anything else."""
+def _regular_file_stat(path: Path) -> os.stat_result | None:
+    """Stat of a regular, non-symlink file; None for anything else."""
     try:
         st = path.lstat()
     except OSError:
         return None
-    if not stat.S_ISREG(st.st_mode):
-        return None
-    return st.st_size
+    return st if stat.S_ISREG(st.st_mode) else None
 
 
 def collect_tracked_files(home: Path, options: TrackingOptions) -> list[str]:
     """Walk HERMES_HOME and return the sorted list of files to version right now."""
+    return sorted(stat_tracked_files(home, options))
+
+
+def stat_tracked_files(home: Path, options: TrackingOptions) -> dict[str, os.stat_result]:
+    """Walk HERMES_HOME and return the files to version right now, each with its stat."""
     limit = options.max_file_bytes
-    found: list[str] = []
+    found: dict[str, os.stat_result] = {}
 
     candidates = list(MEMORY_FILES)
     if options.track_soul:
         candidates.append(SOUL_FILE)
     for rel in candidates:
-        size = _regular_file_size(home / rel)
-        if size is not None and size <= limit and not _has_symlinked_parent(home, rel):
-            found.append(rel)
+        st = _regular_file_stat(home / rel)
+        if st is not None and st.st_size <= limit and not _has_symlinked_parent(home, rel):
+            found[rel] = st
 
     skills = home / SKILLS_ROOT
     if options.track_skills and _is_real_dir(skills):
@@ -150,11 +153,11 @@ def collect_tracked_files(home: Path, options: TrackingOptions) -> list[str]:
                 rel = f"{rel_dir}/{name}"
                 if not is_trackable_path(rel, options):
                     continue
-                size = _regular_file_size(current / name)
-                if size is None or size > limit:
+                st = _regular_file_stat(current / name)
+                if st is None or st.st_size > limit:
                     continue
-                found.append(rel)
-    return sorted(found)
+                found[rel] = st
+    return found
 
 
 def _is_real_dir(path: Path) -> bool:

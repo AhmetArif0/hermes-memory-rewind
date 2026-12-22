@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .gitstore import GitError, GitStore, GitUnavailable
 from .provenance import MAX_CALLS, build_body
-from .tracking import TrackingOptions, collect_tracked_files
+from .tracking import TrackingOptions, stat_tracked_files
 
 logger = logging.getLogger("memory_rewind")
 
@@ -42,15 +42,45 @@ class SnapshotRequest:
                 self.calls.append(call)
 
 
+FileStats = dict[str, tuple[int, int, int]]  # path -> size, mtime, ctime
+# Per data directory: file stats git found nothing to record for, and the version they match.
+_UNCHANGED: dict[str, tuple[FileStats, str]] = {}
+
+
 def take_snapshot(home: Path, data_dir: Path, options: TrackingOptions, reasons: list[str],
                   sessions: dict[str, str] | None = None, calls: list[str] = (),
                   total_calls: int = 0) -> str | None:
-    """Snapshot synchronously. Returns the new commit id, or None when nothing changed."""
-    files = collect_tracked_files(home, options)
+    """Snapshot synchronously. Returns the new commit id, or None when nothing changed.
+
+    Git is not run when it already found nothing to record for exactly these file stats and
+    the history is still at that version.
+    """
+    files = {rel: (st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+             for rel, st in stat_tracked_files(home, options).items()}
+    store = GitStore(home, data_dir)
+    seen, version = _UNCHANGED.get(str(data_dir), (None, ""))
+    if seen == files and store.is_at(version):
+        return None
     unique = list(OrderedDict.fromkeys(r for r in reasons if r)) or ["snapshot"]
     subject = "; ".join(unique)[:200]
     body = build_body(list(calls), total_calls, dict(sessions or {}))
-    return GitStore(home, data_dir).snapshot(files, subject, body)
+    commit = store.snapshot(sorted(files), subject, body)
+    # A folder moved aside and back while git staged keeps its stats, yet the version misses it or
+    # holds what stood in its place. So trust only a version that already existed and lists it.
+    version = store.unchanged_at
+    if (commit is None and store.is_at(version) and _older_than(store.cache_index, files)
+            and store.lists_exactly(version, files)):
+        _UNCHANGED[str(data_dir)] = (files, version)
+    return commit
+
+
+def _older_than(index: Path, files: FileStats) -> bool:
+    """git's own "racy" rule: a file as new as the index could change again under the same stat."""
+    try:
+        written = index.stat().st_mtime_ns
+    except OSError:
+        return False
+    return all(max(mtime, ctime) < written for _size, mtime, ctime in files.values())
 
 
 class SnapshotWorker:

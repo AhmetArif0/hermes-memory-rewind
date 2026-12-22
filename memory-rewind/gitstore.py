@@ -83,6 +83,7 @@ class GitStore:
         self.repo = self.data_dir / "history.git"
         self.cache_index = self.data_dir / "index"
         self.tips = self.data_dir / "tips"
+        self.unchanged_at: str | None = None  # the version snapshot() last found the files equal to
         self.git = git or find_git()
         if not self.git:
             raise GitUnavailable("git was not found on PATH")
@@ -177,6 +178,24 @@ class GitStore:
                          check=False, with_worktree=False)
         out = proc.stdout.decode().strip()
         return out if proc.returncode == 0 and out else None
+
+    def is_at(self, sha: str) -> bool:
+        """True when the ref file names *sha* and its marker is the only one, read without a git
+        call. False when that is not so or cannot be told (a packed ref); git then decides."""
+        try:
+            head = (self.repo / REF).read_text(encoding="ascii").strip()
+        except (OSError, ValueError):
+            return False
+        return self.exists() and head == sha and self._markers() == [sha]
+
+    def lists_exactly(self, rev: str, files: Iterable[str]) -> bool:
+        """True when version *rev* holds these files and no other; False when git cannot tell."""
+        try:
+            raw = self._run(["ls-tree", "-r", "-z", "--name-only", "--full-tree", rev],
+                            with_worktree=False).stdout.decode("utf-8", "replace")
+        except GitError:
+            return False
+        return {path for path in raw.split("\0") if path} == set(files)
 
     def resolve(self, rev: str) -> str:
         """Resolve a user-supplied revision to a full commit id inside this history."""
@@ -286,6 +305,7 @@ class GitStore:
                         continue
                     self._promote_index(tmp_index)
                     self._mark_tip(parents[0], old, *lost, *stale)
+                    self.unchanged_at = parents[0]
                     return None
                 if lost:
                     subject = f"{subject}; {REJOIN_REASON}"
