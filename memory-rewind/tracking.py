@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import re
 import stat
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -38,6 +39,7 @@ _SECRET_PATTERNS = (
     "id_ed25519*", "*.keystore", "auth.json", "credentials*.json",
     "*.db", "*.db-wal", "*.db-shm", "*.sqlite", "*.sqlite3", "*.sqlite-*",
 )
+_SECRET_NAME = re.compile("|".join(map(fnmatch.translate, _SECRET_PATTERNS)))
 
 DEFAULT_MAX_FILE_KB = 1024
 
@@ -54,8 +56,7 @@ class TrackingOptions:
 
 
 def is_secret_name(name: str) -> bool:
-    lowered = name.lower()
-    return any(fnmatch.fnmatchcase(lowered, pattern) for pattern in _SECRET_PATTERNS)
+    return _SECRET_NAME.match(name.lower()) is not None
 
 
 def _excluded_under_skills(parts: tuple[str, ...]) -> bool:

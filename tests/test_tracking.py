@@ -49,6 +49,7 @@ def test_tracks_curator_archive(home, options):
     "skills/cat/s/.env.local",
     "skills/cat/s/id_rsa",
     "skills/cat/s/deploy.pem",
+    "skills/cat/s/Deploy.PEM",
     "skills/cat/s/api.key",
     "skills/cat/s/auth.json",
     "skills/cat/s/credentials.json",
