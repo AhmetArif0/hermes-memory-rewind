@@ -89,9 +89,23 @@ index, writes a tree, and commits only when the tree changed.
     same-size edit in the same second as the last snapshot look unchanged.
   - Before 1.2.0 that lost about 1 in 100–250 such rapid edits in a stress loop,
     and the newest version kept the old content.
+- Most turns change nothing. When git finds nothing to record, the process remembers the
+  size, mtime and ctime of every tracked file and the version they match. While the same
+  files have the same stats, the ref file names that version and its marker is the only
+  one, later snapshots return without running git.
+  - Every other case goes to git: a head moved or put back by another process, a missing
+    or extra marker, a packed ref.
+  - Hermes moves a skill folder aside to update it and back when that fails. Its files
+    keep their stats, but a version staged in between misses them or holds the failed
+    update. So a version just made is not remembered, nor one that does not list every
+    file, and the next snapshot records the folder.
+  - Stats are remembered only when the cached index is newer than every file (the "racy
+    git" rule above). With file timestamps of a second or more that is rarely so, and git
+    keeps running.
 - Cost: on a default install (332 files, the bundled skills included) the first
   snapshot took 0.33 s and later ones about 47 ms. On a 1,119-file tree (every
-  optional skill installed too, 15 MB) they took 0.7 s and about 35 ms.
+  optional skill installed too, 15 MB) they took 0.7 s and about 35 ms. Those run git;
+  an unchanged snapshot answered from stats costs only the walk over the files.
 
 Triggers:
 
